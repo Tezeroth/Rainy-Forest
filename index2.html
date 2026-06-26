@@ -28,6 +28,9 @@
         border: 1px solid rgba(255, 255, 255, 0.14);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
         backdrop-filter: blur(8px);
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
       }
       .nav-panel a {
         color: #f2f6ff;
@@ -385,7 +388,10 @@ The development process highlights a collaborative workflow between web graphics
 
       <a-sky src="#skybox"></a-sky>
       <!-- Trees are generated procedurally below to keep the scene efficient and dense. -->
-      <div class="nav-panel"><a href="index.html">Equirectangular Shader</a></div>
+      <div class="nav-panel">
+        <a href="index.html">Equirectangular Shader</a>
+        <a href="https://tezeroth.github.io/githubcv/" target="_blank" rel="noopener noreferrer">CV</a>
+      </div>
       <div id="joystick-zone" class="joystick-zone"></div>
       <a-entity id="player" camera position="0 1.6 3" look-controls wasd-move mobile-thumbstick cursor="rayOrigin: mouse" raycaster="objects: .clickable"></a-entity>
       <a-light type="ambient" intensity="0.4"></a-light>
