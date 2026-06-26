@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>A-Frame Rain Puddles</title>
+    <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.0/dist/nipplejs.min.js"></script>
+    <style>
+      .joystick-zone {
+        position: fixed;
+        left: 1rem;
+        bottom: 1rem;
+        width: 132px;
+        height: 132px;
+        z-index: 50;
+        touch-action: none;
+        display: none;
+        opacity: 0.95;
+      }
+      .nav-panel {
+        position: fixed;
+        top: 1rem;
+        left: 1rem;
+        z-index: 60;
+        padding: 0.75rem 1rem;
+        border-radius: 14px;
+        background: rgba(8, 14, 24, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        backdrop-filter: blur(8px);
+      }
+      .nav-panel a {
+        color: #f2f6ff;
+        text-decoration: none;
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      @media (max-width: 900px) {
+        .joystick-zone {
+          display: block;
+        }
+      }
+    </style>
+
+    <script>
+      // Reusable wet-surface overlay shader.
+      // This is the part that makes the floor look like it is reacting to rain.
+      AFRAME.registerShader('rain-overlay', {
+        schema: {
+          skyboxTex: { type: 'map', is: 'uniform' },
+          time: { type: 'time', is: 'uniform' },
+          cameraPos: { type: 'vec3', is: 'uniform' },
+          planeAspect: { type: 'float', is: 'uniform', default: 1.0 }
+        },
+
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+
+        fragmentShader: `
+          precision highp float;
+          varying vec2 vUv;
+          uniform sampler2D skyboxTex;
+          uniform float time;
+          uniform vec3 cameraPos;
+          uniform float planeAspect;
+
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+          }
+
+          float gridRipple(vec2 uv, float t, float gridScale, float speed, float threshold) {
+            vec2 cell = floor(uv * gridScale);
+            vec2 cellUV = fract(uv * gridScale) - 0.5;
+            float h = hash(cell + 0.1);
+            float cycle = floor(t * speed + h);
+            vec2 offset = vec2(hash(cell + cycle + 0.3), hash(cell + cycle + 0.7)) - 0.5;
+            vec2 origin = cellUV - offset;
+            float dist = length(origin);
+            float act = fract(t * speed + h);
+            float radius = act * 0.25;
+            float ripple = max(0.0, 1.0 - abs(dist - radius) * 50.0);
+            ripple *= max(0.0, 1.0 - act * 2.0);
+            ripple *= step(threshold, h);
+            float bump = max(0.0, cos((dist - radius) * 60.0)) * ripple;
+            return bump * 0.25;
+          }
+
+          vec3 sampleSky(vec3 dir) {
+            dir = normalize(dir);
+            float u = 0.5 + atan(dir.z, dir.x) / 6.2831853;
+            float v = 0.5 - asin(clamp(dir.y, -1.0, 1.0)) / 3.14159265;
+            return texture2D(skyboxTex, vec2(u, v)).rgb;
+          }
+
+          void main() {
+            float t = time * 0.0006;
+            vec2 uv = vUv;
+            uv.x *= planeAspect;
+
+            float eps = 0.005;
+            float h = 0.0;
+            h += gridRipple(uv, t, 40.0, 0.8, 0.4);
+            h += gridRipple(uv, t, 30.0, 0.9, 0.45);
+
+            float hR = 0.0;
+            hR += gridRipple(uv + vec2(eps, 0.0), t, 40.0, 0.8, 0.4);
+            hR += gridRipple(uv + vec2(eps, 0.0), t, 30.0, 0.9, 0.45);
+
+            float hU = 0.0;
+            hU += gridRipple(uv + vec2(0.0, eps), t, 40.0, 0.8, 0.4);
+            hU += gridRipple(uv + vec2(0.0, eps), t, 30.0, 0.9, 0.45);
+
+            vec2 grad = vec2(hR - h, hU - h) / eps;
+            vec3 normal = normalize(vec3(-grad.x, -grad.y, 1.0));
+
+            float splash = 0.0;
+            {
+              vec2 c = floor(uv * 40.0);
+              vec2 cuv = fract(uv * 40.0) - 0.5;
+              float hh = hash(c + 0.1);
+              float act = fract(t * 0.8 + hh);
+              float cycle = floor(t * 0.8 + hh);
+              vec2 offset = vec2(hash(c + cycle + 0.5), hash(c + cycle + 0.9)) - 0.5;
+              float d = length(cuv - offset);
+              float st = max(0.0, 1.0 - act * 8.0);
+              splash = exp(-d * 40.0) * st * step(0.4, hh);
+            }
+            {
+              vec2 c = floor(uv * 30.0 + 0.5);
+              vec2 cuv = fract(uv * 30.0 + 0.5) - 0.5;
+              float hh = hash(c + 0.5);
+              float act = fract(t * 0.9 + hh);
+              float cycle = floor(t * 0.9 + hh);
+              vec2 offset = vec2(hash(c + cycle + 0.6), hash(c + cycle + 1.0)) - 0.5;
+              float d = length(cuv - offset);
+              float st = max(0.0, 1.0 - act * 8.0);
+              splash += exp(-d * 35.0) * st * step(0.45, hh) * 0.7;
+            }
+            splash = min(splash, 1.0);
+
+            vec3 worldPos = vec3((vUv.x - 0.5) * 30.0, 0.0, (vUv.y - 0.5) * 30.0);
+            vec3 V = normalize(cameraPos - worldPos);
+            vec3 R = reflect(-V, normal);
+            vec3 reflection = sampleSky(R);
+            float fresnel = pow(1.0 - max(dot(V, normal), 0.0), 3.0);
+
+            float rippleMask = smoothstep(0.01, 0.1, h);
+            vec3 rainColor = vec3(0.0);
+            rainColor += reflection * rippleMask * 0.6 * (0.5 + fresnel * 0.5);
+            rainColor += vec3(0.8, 0.9, 1.0) * splash * 0.8;
+
+            float wet = h * 6.0 * 0.6 + splash * 0.4;
+            rainColor *= (1.0 - wet * 0.3);
+
+            float rainAlpha = rippleMask * 0.7 + splash * 0.8;
+            rainAlpha = clamp(rainAlpha, 0.0, 1.0);
+            gl_FragColor = vec4(rainColor, rainAlpha);
+          }
+        `
+      });
+
+      // This component creates a field of falling rain using simple line segments.
+      AFRAME.registerComponent('rain-fall', {
+        schema: {
+          count: { type: 'number', default: 1800 },
+          spread: { type: 'number', default: 24 },
+          speed: { type: 'number', default: 1.0 },
+          length: { type: 'number', default: 0.35 },
+          splashLifetime: { type: 'number', default: 0.45 }
+        },
+
+        init: function () {
+          const count = this.data.count;
+          const spread = this.data.spread;
+          const length = this.data.length;
+          const positions = new Float32Array(count * 2 * 3);
+          const colors = new Float32Array(count * 2 * 3);
+          const drops = [];
+
+          for (let i = 0; i < count; i++) {
+            const startX = (Math.random() - 0.5) * spread;
+            const startY = Math.random() * 10 + 2;
+            const startZ = (Math.random() - 0.5) * spread;
+            const endX = startX + (Math.random() - 0.5) * 0.08;
+            const endY = startY - length;
+            const endZ = startZ + (Math.random() - 0.5) * 0.08;
+
+            positions[i * 6 + 0] = startX;
+            positions[i * 6 + 1] = startY;
+            positions[i * 6 + 2] = startZ;
+            positions[i * 6 + 3] = endX;
+            positions[i * 6 + 4] = endY;
+            positions[i * 6 + 5] = endZ;
+
+            const tint = 0.7 + Math.random() * 0.25;
+            colors[i * 6 + 0] = tint;
+            colors[i * 6 + 1] = tint;
+            colors[i * 6 + 2] = 1.0;
+            colors[i * 6 + 3] = tint;
+            colors[i * 6 + 4] = tint;
+            colors[i * 6 + 5] = 1.0;
+
+            drops.push({
+              x: startX,
+              y: startY,
+              z: startZ,
+              speed: 0.06 + Math.random() * 0.04,
+              drift: (Math.random() - 0.5) * 0.01,
+              length: length
+            });
+          }
+
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+          geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+          const material = new THREE.LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.85,
+            depthWrite: false
+          });
+
+          const rain = new THREE.LineSegments(geometry, material);
+          rain.frustumCulled = false;
+          this.el.setObject3D('rain', rain);
+
+          this.geometry = geometry;
+          this.drops = drops;
+          this.splashes = [];
+          this.wetOverlay = document.getElementById('wet-overlay');
+
+          const splashGeometry = new THREE.RingGeometry(0.03, 0.12, 16);
+          const splashMaterial = new THREE.MeshBasicMaterial({
+            color: 0xb8d4ff,
+            transparent: true,
+            opacity: 0.5,
+            depthWrite: false
+          });
+
+          this.splashGeometry = splashGeometry;
+          this.splashMaterial = splashMaterial;
+        },
+
+        spawnSplash: function (x, z) {
+          const mesh = new THREE.Mesh(this.splashGeometry, this.splashMaterial.clone());
+          mesh.position.set(x, 0.002, z);
+          mesh.rotation.x = -Math.PI / 2;
+          mesh.scale.set(1, 1, 1);
+          mesh.userData.life = 0;
+          mesh.userData.maxLife = this.data.splashLifetime;
+          this.el.sceneEl.object3D.add(mesh);
+          this.splashes.push(mesh);
+
+          if (this.wetOverlay && this.wetOverlay.object3D) {
+            const mat = this.wetOverlay.components.material.material;
+            if (mat.uniforms && mat.uniforms.time) {
+              mat.uniforms.time.value = performance.now() * 0.001;
+            }
+          }
+        },
+
+        tick: function (time, delta) {
+          if (!this.geometry) return;
+
+          const positions = this.geometry.attributes.position.array;
+          const speedScale = delta / 16.666;
+          const spread = this.data.spread;
+
+          for (let i = 0; i < this.drops.length; i++) {
+            const drop = this.drops[i];
+            drop.y -= drop.speed * this.data.speed * speedScale;
+            drop.x += Math.sin(time * 0.0003 + i) * 0.00015 * speedScale + drop.drift;
+            drop.z += Math.cos(time * 0.0002 + i) * 0.00015 * speedScale;
+
+            if (drop.y <= 0) {
+              this.spawnSplash(drop.x, drop.z);
+              drop.y = 8 + Math.random() * 6;
+              drop.x = (Math.random() - 0.5) * spread;
+              drop.z = (Math.random() - 0.5) * spread;
+            }
+
+            const base = i * 6;
+            positions[base + 0] = drop.x;
+            positions[base + 1] = drop.y;
+            positions[base + 2] = drop.z;
+            positions[base + 3] = drop.x + drop.drift * 2.0;
+            positions[base + 4] = drop.y - drop.length;
+            positions[base + 5] = drop.z + drop.drift * 2.0;
+          }
+
+          this.geometry.attributes.position.needsUpdate = true;
+
+          for (let i = this.splashes.length - 1; i >= 0; i--) {
+            const splash = this.splashes[i];
+            splash.userData.life += delta / 1000;
+            const age = splash.userData.life / splash.userData.maxLife;
+            splash.material.opacity = Math.max(0, 0.5 - age * 0.5);
+            splash.scale.setScalar(1 + age * 2.2);
+            if (age >= 1) {
+              this.el.sceneEl.object3D.remove(splash);
+              splash.geometry.dispose();
+              splash.material.dispose();
+              this.splashes.splice(i, 1);
+            }
+          }
+
+          if (this.wetOverlay && this.wetOverlay.object3D) {
+            const mat = this.wetOverlay.components.material.material;
+            if (mat.uniforms && mat.uniforms.time) {
+              mat.uniforms.time.value = time * 0.001;
+            }
+          }
+        }
+      });
+    </script>
+  </head>
+  <body>
+    <a-scene>
+      <a-assets>
+        <img id="tileFloor" src="erh-carbon-stack-1218-mm-architextures.jpg" crossorigin="anonymous">
+        <img id="skybox" src="skybox.png" crossorigin="anonymous">
+        <img id="tree" src="tree.png" crossorigin="anonymous">
+      </a-assets>
+
+      <!-- This is the actual floor surface. It uses the texture image. -->
+      <a-plane 
+        position="0 0 0" 
+        rotation="-90 0 0" 
+        width="30" height="30" 
+        material="src: #tileFloor; repeat: 10 10;">
+      </a-plane>
+
+      <!--
+        This overlay plane is where the rain-surface shader lives.
+        It sits just above the floor so the wet effect feels attached to the surface.
+      -->
+      <a-plane
+        id="wet-overlay"
+        position="0 0.001 0"
+        rotation="-90 0 0"
+        width="30" height="30"
+        material="shader: rain-overlay;
+                  skyboxTex: #skybox;
+                  cameraPos: 0 1.6 0;
+                  planeAspect: 1;
+                  transparent: true;
+                  opacity: 1.0;
+                  depthTest: true;
+                  depthWrite: false;"
+        auto-aspect>
+      </a-plane>
+
+      <!--
+        This entity holds the falling rain lines.
+        It sits in the scene as a separate object, so you can reuse it
+        in any other project by copying the entity and adjusting the values.
+      -->
+      <a-entity rain-fall position="0 0 0"></a-entity>
+
+      <a-entity id="audio-ui" position="-2.3 1.6 -2.6" rotation="0 20 0" rain-audio-ui>
+        <a-entity id="audio-sign"></a-entity>
+        <a-text value="Rain Audio" align="center" position="0 0.5 0.08" color="#f4f6ff" width="2.2" wrap-count="14" font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"></a-text>
+        <a-box id="sound-toggle" class="clickable" position="-0.62 -0.08 0.02" width="0.76" height="0.2" depth="0.03" color="#2f6b7a" material="shader: flat"></a-box>
+        <a-text id="sound-label" value="On/Off" align="center" position="-0.62 -0.08 0.08" color="#ffffff" width="0.34" wrap-count="4" font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"></a-text>
+        <a-plane position="0.3 -0.08 0.02" width="1.12" height="0.07" color="#243445" material="shader: flat"></a-plane>
+        <a-plane id="volume-fill" position="0.3 -0.08 0.03" width="0.56" height="0.07" color="#78d7ff" material="shader: flat"></a-plane>
+        <a-plane id="volume-track" class="clickable" position="0.3 -0.08 0.04" width="1.12" height="0.07" color="#000000" opacity="0.0" material="shader: flat; transparent: true; opacity: 0.0"></a-plane>
+        <a-text value="Volume" align="center" position="0.3 -0.34 0.03" color="#dfe8ff" width="2.2" font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"></a-text>
+      </a-entity>
+
+      <a-entity id="scene-info-sign" position="0 1.8 -8.2" rotation="0 0 0">
+        <a-entity id="scene-info-frame"></a-entity>
+        <a-text value="Rainy Forest Lab" align="center" position="0 1.25 0.07" color="#ffffff" width="5.4" scale="1.7 1.7 1.7" font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"></a-text>
+        <a-text value="Built using A-Frame, Three.js, and GLSL shaders, this browser-native 3D environment showcases the potential of immersive web experiences. Rather than functioning as a static showcase, the project emphasizes real-time interactivity through procedural particle systems, spatial audio, and custom wet-surface shaders.
+
+The development process highlights a collaborative workflow between web graphics and artificial intelligence. AI was integrated to rapidly iterate on complex shader mathematics, shape the scene's creative direction, and refine the user experience. This project demonstrates how modern AI tools can significantly elevate production standards for web-based 3D applications" align="center" position="0 -0.12 0.07" color="#f4f7ff" width="4.0" wrap-count="56" font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"></a-text>
+      </a-entity>
+
+      <a-sky src="#skybox"></a-sky>
+      <!-- Trees are generated procedurally below to keep the scene efficient and dense. -->
+      <div class="nav-panel"><a href="index.html">Equirectangular Shader</a></div>
+      <div id="joystick-zone" class="joystick-zone"></div>
+      <a-entity id="player" camera position="0 1.6 3" look-controls wasd-move mobile-thumbstick cursor="rayOrigin: mouse" raycaster="objects: .clickable"></a-entity>
+      <a-light type="ambient" intensity="0.4"></a-light>
+      <a-light type="directional" position="1 2 1" intensity="0.6"></a-light>
+
+      <script>
+        // This component lets the user move around with WASD keys.
+        // It is not required for the rain effect itself, but it helps you inspect it.
+        function createRoundedRectShape(width, height, radius) {
+          const shape = new THREE.Shape();
+          shape.moveTo(-width / 2 + radius, -height / 2);
+          shape.lineTo(width / 2 - radius, -height / 2);
+          shape.quadraticCurveTo(width / 2, -height / 2, width / 2, -height / 2 + radius);
+          shape.lineTo(width / 2, height / 2 - radius);
+          shape.quadraticCurveTo(width / 2, height / 2, width / 2 - radius, height / 2);
+          shape.lineTo(-width / 2 + radius, height / 2);
+          shape.quadraticCurveTo(-width / 2, height / 2, -width / 2, height / 2 - radius);
+          shape.lineTo(-width / 2, -height / 2 + radius);
+          shape.quadraticCurveTo(-width / 2, -height / 2, -width / 2 + radius, -height / 2);
+          shape.closePath();
+          return shape;
+        }
+
+        const playerEl = document.getElementById('player');
+        const sceneEl = document.querySelector('a-scene');
+        const signCenter = { x: -2.3, z: -2.6 };
+
+        function createMatcapMaterial(color) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 256;
+          canvas.height = 256;
+          const ctx = canvas.getContext('2d');
+          const gradient = ctx.createLinearGradient(0, 0, 256, 256);
+          gradient.addColorStop(0, '#f3f7ff');
+          gradient.addColorStop(0.35, '#8ebcff');
+          gradient.addColorStop(0.7, '#20324a');
+          gradient.addColorStop(1, '#060911');
+          ctx.fillStyle = gradient;
+          ctx.fillRect(0, 0, 256, 256);
+          ctx.globalAlpha = 0.22;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(180, 90, 70, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.14;
+          ctx.beginPath();
+          ctx.arc(70, 180, 90, 0, Math.PI * 2);
+          ctx.fill();
+          const texture = new THREE.CanvasTexture(canvas);
+          texture.needsUpdate = true;
+          texture.colorSpace = THREE.SRGBColorSpace;
+          return new THREE.MeshMatcapMaterial({ color, matcap: texture, side: THREE.DoubleSide });
+        }
+
+        function updateTreeBillboards() {
+          if (!playerEl) return;
+          const playerPos = playerEl.getAttribute('position');
+          document.querySelectorAll('.tree-billboard').forEach((tree) => {
+            const pos = tree.getAttribute('position');
+            const dx = playerPos.x - pos.x;
+            const dz = playerPos.z - pos.z;
+            const yaw = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
+            tree.setAttribute('rotation', { x: 0, y: yaw, z: 0 });
+          });
+        }
+
+        function addTree(x, z) {
+          if (Math.hypot(x - signCenter.x, z - signCenter.z) < 4.2) return;
+          const treeEl = document.createElement('a-image');
+          treeEl.classList.add('tree-billboard');
+          treeEl.setAttribute('src', '#tree');
+          treeEl.setAttribute('width', 2.2);
+          treeEl.setAttribute('height', 3.2);
+          treeEl.setAttribute('position', `${x} 1.6 ${z}`);
+          treeEl.setAttribute('rotation', '0 0 0');
+          treeEl.setAttribute('transparent', true);
+          treeEl.setAttribute('alpha-test', 0.01);
+          sceneEl.appendChild(treeEl);
+        }
+
+        function buildTrees() {
+          if (!sceneEl) return;
+          const edgeValues = [-15.5, -10.5, -5.5, 0, 5.5, 10.5, 15.5];
+          const rings = [16.5, 12.5, 8.5, 4.5];
+          rings.forEach((radius) => {
+            edgeValues.forEach((value) => {
+              addTree(-radius, value);
+              addTree(radius, value);
+              addTree(value, -radius);
+              addTree(value, radius);
+            });
+          });
+
+          const outerEdgeValues = [-15.5, -14.5, -13.5, -12.5, 12.5, 13.5, 14.5, 15.5];
+          outerEdgeValues.forEach((value) => {
+            const jitterX = (Math.random() - 0.5) * 1.2;
+            const jitterZ = (Math.random() - 0.5) * 1.2;
+            addTree(value + jitterX, 15.5 + jitterZ);
+            addTree(value + jitterX, -15.5 + jitterZ);
+            addTree(15.5 + jitterX, value + jitterZ);
+            addTree(-15.5 + jitterX, value + jitterZ);
+          });
+
+          updateTreeBillboards();
+        }
+
+        AFRAME.registerComponent('tree-billboard-controller', {
+          tick: function () {
+            updateTreeBillboards();
+          }
+        });
+
+        if (sceneEl) {
+          buildTrees();
+          sceneEl.setAttribute('tree-billboard-controller', '');
+        }
+
+        const signEl = document.getElementById('audio-sign');
+        if (signEl) {
+          const trimMesh = new THREE.Mesh(
+            new THREE.ShapeGeometry(createRoundedRectShape(2.78, 1.42, 0.17)),
+            createMatcapMaterial(0xffffff)
+          );
+          trimMesh.position.set(0, 0, 0.005);
+          signEl.object3D.add(trimMesh);
+
+          const panelMesh = new THREE.Mesh(
+            new THREE.ShapeGeometry(createRoundedRectShape(2.7, 1.35, 0.16)),
+            createMatcapMaterial(0x0d1321)
+          );
+          panelMesh.position.set(0, 0, 0.01);
+          signEl.object3D.add(panelMesh);
+        }
+
+        const infoFrameEl = document.getElementById('scene-info-frame');
+        if (infoFrameEl) {
+          const trimMesh = new THREE.Mesh(
+            new THREE.ShapeGeometry(createRoundedRectShape(6.35, 4.35, 0.24)),
+            createMatcapMaterial(0xffffff)
+          );
+          trimMesh.position.set(0, 0, 0.005);
+          infoFrameEl.object3D.add(trimMesh);
+
+          const panelMesh = new THREE.Mesh(
+            new THREE.ShapeGeometry(createRoundedRectShape(6.2, 4.2, 0.22)),
+            createMatcapMaterial(0x0d1321)
+          );
+          panelMesh.position.set(0, 0, 0.01);
+          infoFrameEl.object3D.add(panelMesh);
+        }
+
+        AFRAME.registerComponent('mobile-thumbstick', {
+          schema: { speed: { type: 'number', default: 4.0 } },
+          init: function () {
+            this.isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+            this.moveVec = new THREE.Vector2();
+            this.zoneEl = document.getElementById('joystick-zone');
+            if (!this.isMobile || !this.zoneEl || typeof nipplejs === 'undefined') return;
+            this.joystick = nipplejs.create({
+              zone: this.zoneEl,
+              mode: 'dynamic',
+              color: 'rgba(255,255,255,0.95)',
+              size: 96,
+              multitouch: false,
+              restOpacity: 0.8
+            });
+            this.joystick.on('move', (evt, data) => {
+              this.moveVec.set(data.vector.x, -data.vector.y);
+              if (this.moveVec.length() > 1) this.moveVec.normalize();
+            });
+            this.joystick.on('end', () => {
+              this.moveVec.set(0, 0);
+            });
+          },
+          remove: function () {
+            if (this.joystick) this.joystick.destroy();
+          },
+          tick: function (time, delta) {
+            if (!this.isMobile || this.moveVec.lengthSq() === 0) return;
+            const d = delta / 1000;
+            const el = this.el;
+            const pos = el.getAttribute('position');
+            const rot = el.getAttribute('rotation');
+            const yaw = THREE.MathUtils.degToRad(rot.y);
+            const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+            const rgt = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const move = new THREE.Vector3()
+              .addScaledVector(rgt, this.moveVec.x)
+              .addScaledVector(fwd, this.moveVec.y);
+            if (move.lengthSq() > 0) {
+              move.normalize();
+              el.setAttribute('position', {
+                x: pos.x + move.x * this.data.speed * d,
+                y: pos.y,
+                z: pos.z + move.z * this.data.speed * d
+              });
+            }
+          }
+        });
+
+        AFRAME.registerComponent('wasd-move', {
+          schema: { speed: {type: 'number', default: 4.0 } },
+          init: function() {
+            this.keys = {};
+            this._onKeyDown = (e) => { this.keys[e.key.toLowerCase()] = true; };
+            this._onKeyUp   = (e) => { this.keys[e.key.toLowerCase()] = false; };
+            document.addEventListener('keydown', this._onKeyDown);
+            document.addEventListener('keyup',   this._onKeyUp);
+          },
+          remove: function() {
+            document.removeEventListener('keydown', this._onKeyDown);
+            document.removeEventListener('keyup',   this._onKeyUp);
+          },
+          tick: function(time, delta) {
+            const d = delta / 1000;
+            const el = this.el;
+            const pos = el.getAttribute('position');
+            const rot = el.getAttribute('rotation');
+            const yaw = THREE.MathUtils.degToRad(rot.y);
+            const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+            const rgt = new THREE.Vector3( Math.cos(yaw), 0, -Math.sin(yaw));
+            let dx = 0, dz = 0;
+            if (this.keys['w']) { dx += fwd.x; dz += fwd.z; }
+            if (this.keys['s']) { dx -= fwd.x; dz -= fwd.z; }
+            if (this.keys['a']) { dx -= rgt.x;   dz -= rgt.z;   }
+            if (this.keys['d']) { dx += rgt.x;   dz += rgt.z;   }
+            if (dx !== 0 || dz !== 0) {
+              const len = Math.sqrt(dx*dx + dz*dz);
+              el.setAttribute('position', {
+                x: pos.x + dx / len * this.data.speed * d,
+                y: pos.y,
+                z: pos.z + dz / len * this.data.speed * d
+              });
+            }
+          }
+        });
+
+        // This helper reads the plane width and height and sends that ratio
+        // to the shader. That keeps the rain drop pattern from looking stretched.
+        // If you copy this to a different surface, keep the plane width/height
+        // proportional to the surface you want to cover.
+        AFRAME.registerComponent('auto-aspect', {
+          init: function() {
+            this.updateAspect();
+          },
+          update: function() {
+            this.updateAspect();
+          },
+          updateAspect: function() {
+            const el = this.el;
+            const w = el.getAttribute('width');
+            const h = el.getAttribute('height');
+            const aspect = h > 0 ? w / h : 1;
+            if (el.components.material && el.components.material.material) {
+              const mat = el.components.material.material;
+              if (mat.uniforms && mat.uniforms.planeAspect) {
+                mat.uniforms.planeAspect.value = aspect;
+              }
+            }
+          }
+        });
+
+        // This tiny helper updates the shader with the camera position so the
+        // reflections can change as the player moves around the scene.
+        AFRAME.registerComponent('camera-tracker', {
+          tick: function() {
+            const cam = document.getElementById('player');
+            const pos = cam.getAttribute('position');
+            const rain = document.querySelectorAll('a-plane')[1];
+            if (rain && rain.components.material && rain.components.material.material) {
+              const mat = rain.components.material.material;
+              if (mat.uniforms && mat.uniforms.cameraPos) {
+                mat.uniforms.cameraPos.value.copy(pos);
+              }
+            }
+          }
+        });
+
+        AFRAME.registerComponent('rain-audio-ui', {
+          init: function () {
+            this.audioCtx = null;
+            this.masterGain = null;
+            this.source = null;
+            this.isEnabled = false;
+            this.volume = 0.35;
+            this.hasUserInteracted = false;
+            this.toggleEl = document.getElementById('sound-toggle');
+            this.labelEl = document.getElementById('sound-label');
+            this.volumeTrackEl = document.getElementById('volume-track');
+            this.volumeFillEl = document.getElementById('volume-fill');
+
+            this.toggleEl.addEventListener('click', () => this.toggle());
+            this.volumeTrackEl.addEventListener('click', (evt) => this.setVolumeFromEvent(evt));
+            this.volumeTrackEl.addEventListener('mousedown', (evt) => this.setVolumeFromEvent(evt));
+            document.addEventListener('click', () => {
+              this.hasUserInteracted = true;
+              if (this.isEnabled && this.audioCtx && this.audioCtx.state === 'suspended') {
+                this.audioCtx.resume();
+              }
+            }, { once: true });
+            this.updateVisuals();
+          },
+
+          initAudio: function () {
+            if (this.audioCtx) return;
+
+            const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+            this.audioCtx = new AudioContextCtor();
+            this.masterGain = this.audioCtx.createGain();
+            this.masterGain.gain.value = 0;
+            this.masterGain.connect(this.audioCtx.destination);
+
+            const filter = this.audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 1800;
+            filter.connect(this.masterGain);
+
+            const bufferLength = this.audioCtx.sampleRate * 2;
+            const buffer = this.audioCtx.createBuffer(1, bufferLength, this.audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferLength; i++) {
+              const t = i / this.audioCtx.sampleRate;
+              const rainPulse = (Math.random() * 2 - 1) * 0.25;
+              const envelope = Math.sin((i / bufferLength) * Math.PI) * 0.35 + 0.65;
+              const shimmer = Math.sin(t * 120) * 0.04;
+              data[i] = (rainPulse + shimmer) * envelope;
+            }
+
+            this.source = this.audioCtx.createBufferSource();
+            this.source.buffer = buffer;
+            this.source.loop = true;
+            this.source.connect(filter);
+            this.source.start();
+          },
+
+          async toggle () {
+            if (!this.hasUserInteracted) {
+              this.hasUserInteracted = true;
+            }
+            if (!this.audioCtx) this.initAudio();
+            if (this.audioCtx.state === 'suspended') {
+              await this.audioCtx.resume();
+            }
+
+            this.isEnabled = !this.isEnabled;
+            if (this.masterGain) {
+              const target = this.isEnabled ? this.volume : 0;
+              this.masterGain.gain.linearRampToValueAtTime(target, this.audioCtx.currentTime + 0.16);
+            }
+            this.updateVisuals();
+          },
+
+          setVolume: function (value) {
+            this.volume = THREE.MathUtils.clamp(value, 0, 1);
+            if (this.masterGain) {
+              this.masterGain.gain.value = this.isEnabled ? this.volume : 0;
+            }
+            this.updateVisuals();
+          },
+
+          setVolumeFromEvent: function (evt) {
+            const rect = this.volumeTrackEl.getAttribute('position');
+            const width = 1.45;
+            const x = evt.detail && evt.detail.intersection ? evt.detail.intersection.point.x : null;
+            let ratio = 0.5;
+
+            if (x !== null) {
+              const localPoint = this.volumeTrackEl.object3D.worldToLocal(evt.detail.intersection.point.clone());
+              ratio = THREE.MathUtils.clamp((localPoint.x + width / 2) / width, 0, 1);
+            } else if (evt.clientX) {
+              const trackRect = this.volumeTrackEl.components.material.el.getBoundingClientRect();
+              ratio = THREE.MathUtils.clamp((evt.clientX - trackRect.left) / trackRect.width, 0, 1);
+            }
+
+            this.setVolume(ratio);
+          },
+
+          updateVisuals: function () {
+            this.labelEl.setAttribute('value', this.isEnabled ? 'On' : 'Off');
+            this.toggleEl.setAttribute('color', this.isEnabled ? '#2c7d4d' : '#2f6b7a');
+            const fillWidth = 1.12 * this.volume;
+            this.volumeFillEl.setAttribute('width', fillWidth);
+            this.volumeFillEl.setAttribute('position', { x: 0.3 - (1.12 - fillWidth) / 2, y: -0.08, z: 0.03 });
+          }
+        });
+
+        document.querySelector('a-scene').addEventListener('loaded', function() {
+          const tracker = document.createElement('a-entity');
+          tracker.setAttribute('camera-tracker', '');
+          document.querySelector('a-scene').appendChild(tracker);
+        });
+      </script>
+    </a-scene>
+  </body>
+</html>
