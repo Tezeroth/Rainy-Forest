@@ -17,27 +17,33 @@
         display: none;
         opacity: 0.95;
       }
-      .nav-panel {
+      .nav-links {
         position: fixed;
         top: 1rem;
         left: 1rem;
         z-index: 60;
-        padding: 0.75rem 1rem;
-        border-radius: 14px;
-        background: rgba(8, 14, 24, 0.72);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-        backdrop-filter: blur(8px);
         display: flex;
         gap: 0.75rem;
         flex-wrap: wrap;
       }
-      .nav-panel a {
-        color: #f2f6ff;
+      .nav-button {
+        display: inline-block;
+        padding: 0.75rem 1rem;
+        border-radius: 14px;
         text-decoration: none;
+        color: #f2f6ff;
+        background: rgba(8, 14, 24, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        backdrop-filter: blur(8px);
+        transition: transform 0.2s ease, background 0.2s ease;
         font-size: 0.95rem;
         font-weight: 600;
         letter-spacing: 0.02em;
+      }
+      .nav-button:hover {
+        transform: translateY(-2px);
+        background: rgba(8, 14, 24, 0.86);
       }
       @media (max-width: 900px) {
         .joystick-zone {
@@ -388,9 +394,9 @@ The development process highlights a collaborative workflow between web graphics
 
       <a-sky src="#skybox"></a-sky>
       <!-- Trees are generated procedurally below to keep the scene efficient and dense. -->
-      <div class="nav-panel">
-        <a href="index.html">Equirectangular Shader</a>
-        <a href="https://tezeroth.github.io/githubcv/" target="_blank" rel="noopener noreferrer">CV</a>
+      <div class="nav-links">
+        <a href="index.html" class="nav-button">Equirectangular Shader</a>
+        <a href="https://tezeroth.github.io/githubcv/" class="nav-button" target="_blank" rel="noopener noreferrer">CV</a>
       </div>
       <div id="joystick-zone" class="joystick-zone"></div>
       <a-entity id="player" camera position="0 1.6 3" look-controls wasd-move mobile-thumbstick cursor="rayOrigin: mouse" raycaster="objects: .clickable"></a-entity>
